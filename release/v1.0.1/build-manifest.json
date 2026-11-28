@@ -1,0 +1,8 @@
+{
+  "assembly": "LivingLosSantos.dll",
+  "version": "1.0.1.0",
+  "sha256": "8a33c4f4e07688d7c3a929d9b79cc286e9e11c450a9e7e382e96792b6d6af677",
+  "compiled_against": ".NET Framework 4.8 reference assemblies (mono/reference-assemblies, pinned) + SHVDN v3.6.0 API reference (self-built, assembly version 3.6.0.0)",
+  "assembly_references": ".NET Framework 4.8 compatible (verified by tools/build.py hygiene check)",
+  "note": "Compiled with Roslyn via tools/build.py. NOT tested in-game by the author of this build. Requires ScriptHookVDotNet v3.7.0-nightly.206 or newer at runtime (official v3.6.0 crashes on GTA V >= 1.0.3258.0); SHVDN's resolver binds the requested 3.6.0.0 API reference to the installed v3 API module."
+}

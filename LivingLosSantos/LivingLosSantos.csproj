@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Living Los Santos — Живой Лос-Сантос
+  Classic MSBuild project (no SDK required), targets .NET Framework 4.8.
+
+  Build (Windows, with Visual Studio / Build Tools):
+    msbuild LivingLosSantos.csproj /p:Configuration=Release
+
+  If ScriptHookVDotNet3.dll is not in ..\lib, point MSBuild at it:
+    msbuild LivingLosSantos.csproj /p:SHVDN3Path="C:\path\to\ScriptHookVDotNet3.dll"
+
+  The produced LivingLosSantos.dll + LivingLosSantos.ini go into
+  "<GTA V>\scripts\". See README.md.
+-->
+<Project ToolsVersion="15.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <Platform Condition="'$(Platform)' == ''">AnyCPU</Platform>
+    <ProjectGuid>{7B1F4A3E-2C9D-4E5F-9A01-1D3F5A7B9C01}</ProjectGuid>
+    <OutputType>Library</OutputType>
+    <AppDesignerFolder>Properties</AppDesignerFolder>
+    <RootNamespace>LivingLosSantos</RootNamespace>
+    <AssemblyName>LivingLosSantos</AssemblyName>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+    <FileAlignment>512</FileAlignment>
+    <LangVersion>7.3</LangVersion>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Debug|AnyCPU'">
+    <OutputPath>bin\Debug\</OutputPath>
+    <DefineConstants>DEBUG;TRACE</DefineConstants>
+    <Optimize>false</Optimize>
+    <DebugType>full</DebugType>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)' == 'Release|AnyCPU'">
+    <OutputPath>bin\Release\</OutputPath>
+    <DefineConstants>TRACE</DefineConstants>
+    <Optimize>true</Optimize>
+    <DebugType>pdb-only</DebugType>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <NoWarn>1591</NoWarn>
+  </PropertyGroup>
+
+  <!-- Where to find ScriptHookVDotNet3.dll (the official ScriptHookVDotNet v3 assembly) -->
+  <PropertyGroup>
+    <SHVDN3Path Condition="'$(SHVDN3Path)' == ''">..\lib\ScriptHookVDotNet3.dll</SHVDN3Path>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="ScriptHookVDotNet3">
+      <HintPath>$(SHVDN3Path)</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="System" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="source\LivingLosSantosScript.cs" />
+    <Compile Include="source\Settings.cs" />
+    <Compile Include="source\DebugOverlay.cs" />
+    <Compile Include="source\Util\Helpers.cs" />
+    <Compile Include="source\Util\Guard.cs" />
+    <Compile Include="source\Threats\Threat.cs" />
+    <Compile Include="source\Tracking\EntityTracker.cs" />
+    <Compile Include="source\Districts\DistrictInfo.cs" />
+    <Compile Include="source\Peds\PedArchetype.cs" />
+    <Compile Include="source\Peds\PedReactionsSystem.cs" />
+    <Compile Include="source\Traffic\TrafficSystem.cs" />
+    <Compile Include="source\Events\RandomEventsSystem.cs" />
+    <Compile Include="source\Events\EventTypes.cs" />
+  </ItemGroup>
+
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+</Project>

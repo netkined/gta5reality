@@ -1,0 +1,22 @@
+# Build output
+bin/
+obj/
+*.user
+*.suo
+
+# Python tooling caches
+__pycache__/
+*.pyc
+.venv/
+
+# Unselected / temp assets
+Unselected files/
+
+# OS junk
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Local build workspace (tools/build.py)
+.build/
+dist/
