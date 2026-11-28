@@ -19,6 +19,9 @@ namespace LivingLosSantos.Events
         public int Breakdowns;
         public int InjuredPedestrians;
         public int DriverConflicts;
+        public int Musicians;
+        public int DogWalks;
+        public int CornerDeals;
     }
 
     /// <summary>
@@ -104,12 +107,15 @@ namespace LivingLosSantos.Events
 
         private void TrySpawnEvent(int now)
         {
-            var weights = new List<KeyValuePair<EventKind, float>>(5);
+            var weights = new List<KeyValuePair<EventKind, float>>(8);
             if (_settings.EnableArguments) weights.Add(new KeyValuePair<EventKind, float>(EventKind.Argument, _settings.ChanceArguments));
             if (_settings.EnableMinorAccidents) weights.Add(new KeyValuePair<EventKind, float>(EventKind.MinorAccident, _settings.ChanceMinorAccidents));
             if (_settings.EnableBreakdowns) weights.Add(new KeyValuePair<EventKind, float>(EventKind.Breakdown, _settings.ChanceBreakdowns));
             if (_settings.EnableInjuredPedestrians) weights.Add(new KeyValuePair<EventKind, float>(EventKind.InjuredPedestrian, _settings.ChanceInjured));
             if (_settings.EnableDriverConflicts) weights.Add(new KeyValuePair<EventKind, float>(EventKind.DriverConflict, _settings.ChanceConflicts));
+            if (_settings.EnableMusician) weights.Add(new KeyValuePair<EventKind, float>(EventKind.StreetMusician, _settings.ChanceMusician));
+            if (_settings.EnableDogWalk) weights.Add(new KeyValuePair<EventKind, float>(EventKind.DogWalk, _settings.ChanceDogWalk));
+            if (_settings.EnableCornerDeal) weights.Add(new KeyValuePair<EventKind, float>(EventKind.CornerDeal, _settings.ChanceCornerDeal));
             if (weights.Count == 0) return;
 
             // Nightlife districts draw more street drama.
@@ -144,6 +150,9 @@ namespace LivingLosSantos.Events
                     case EventKind.Breakdown: Stats.Breakdowns++; break;
                     case EventKind.InjuredPedestrian: Stats.InjuredPedestrians++; break;
                     case EventKind.DriverConflict: Stats.DriverConflicts++; break;
+                    case EventKind.StreetMusician: Stats.Musicians++; break;
+                    case EventKind.DogWalk: Stats.DogWalks++; break;
+                    case EventKind.CornerDeal: Stats.CornerDeals++; break;
                 }
             }
 
@@ -168,6 +177,9 @@ namespace LivingLosSantos.Events
                 case EventKind.Breakdown: return BreakdownEvent.TrySpawn(_settings, _threats, _tracker, _rng);
                 case EventKind.InjuredPedestrian: return InjuredPedestrianEvent.TrySpawn(_settings, _threats, _tracker, _rng);
                 case EventKind.DriverConflict: return DriverConflictEvent.TrySpawn(_settings, _threats, _tracker, _rng);
+                case EventKind.StreetMusician: return StreetMusicianEvent.TrySpawn(_settings, _threats, _tracker, _rng);
+                case EventKind.DogWalk: return DogWalkEvent.TrySpawn(_settings, _threats, _tracker, _rng);
+                case EventKind.CornerDeal: return CornerDealEvent.TrySpawn(_settings, _threats, _tracker, _rng);
                 default: return null;
             }
         }
@@ -179,6 +191,9 @@ namespace LivingLosSantos.Events
             Breakdown = 2,
             InjuredPedestrian = 3,
             DriverConflict = 4,
+            StreetMusician = 5,
+            DogWalk = 6,
+            CornerDeal = 7,
         }
 
         // ------------------------------------------------------------ spawn helpers

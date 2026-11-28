@@ -16,6 +16,10 @@ namespace LivingLosSantos.Peds
         public int AmbienceAssigned;
         public int Fled;
         public int TrackedPeds;
+        public int WantedPanics;
+        public int NearMisses;
+        public int Bumps;
+        public int Gawkers;
     }
 
     /// <summary>
@@ -33,6 +37,9 @@ namespace LivingLosSantos.Peds
         public int LastAmbientTick;
         public int LastWeaponDrawTick;
         public int LastTaskTick;
+        public int LastWantedFearTick;
+        public int LastNearMissTick;
+        public int LastBumpTick;
     }
 
     /// <summary>
@@ -50,6 +57,7 @@ namespace LivingLosSantos.Peds
         private readonly List<int> _taskedGamePeds = new List<int>(48);
         private readonly uint _sessionSalt;
         private int _lastAmbientScan;
+        private int _lastDangerReportTick;
 
         public PedReactionStats Stats { get; } = new PedReactionStats();
 
@@ -131,6 +139,14 @@ namespace LivingLosSantos.Peds
             }
 
             Stats.TrackedPeds = _records.Count;
+
+            // --- "The city is alive" layer (PedLife): wanted-fear, near-miss, bumps -----
+            if (_settings.PedLifeEnabled)
+            {
+                DetectWantedFear(player, playerPos, now);
+                DetectNearMiss(player, playerPos, now);
+                DetectBumps(player, playerPos, now);
+            }
 
             // --- Ambient behaviours (separate, slower timer) -----------------------------
             if (_settings.AmbientEnabled && now - _lastAmbientScan >= _settings.AmbientIntervalMs)
@@ -293,6 +309,22 @@ namespace LivingLosSantos.Peds
                 || threat.Type == ThreatType.Fire || threat.Type == ThreatType.Fight;
             bool emergency = serious || threat.Type == ThreatType.Accident;
 
+            // A reckless car blew past: flinch and stare, don't flee your own sidewalk.
+            if (threat.Type == ThreatType.DangerousDriving)
+            {
+                if (Helpers.Roll(0.55f * _settings.ReactionChance, _rng))
+                {
+                    ped.Task.Cower(3000);
+                    try { ped.Task.LookAt(threat.Position, 4000); } catch { /* look-at is secondary */ }
+                    MarkTasked(ped);
+                    record.LastReactTick = now;
+                    record.LastTaskTick = now;
+                    Stats.ReactionsTotal++;
+                    return true;
+                }
+                return false;
+            }
+
             // Act or ignore: most peds do nothing at all on an ordinary day.
             float actChance = serious ? 0.85f : 0.45f;
             actChance *= _settings.ReactionChance;
@@ -311,6 +343,29 @@ namespace LivingLosSantos.Peds
                     record.LastHelpTick = now;
                     record.LastTaskTick = now;
                     Stats.Helps++;
+                    Stats.ReactionsTotal++;
+                    return true;
+                }
+            }
+
+            // --- Rubbernecking: a few idle bystanders wander over to watch -----------------
+            if (_settings.GawkersEnabled
+                && (threat.Type == ThreatType.Accident || threat.Type == ThreatType.Injury || threat.Type == ThreatType.Fire)
+                && threat.Position.DistanceTo(ped.Position) <= _settings.GawkerRadius)
+            {
+                if (Helpers.Roll(_settings.GawkerChance * _settings.ReactionChance, _rng))
+                {
+                    float angle = (float)(_rng.NextDouble() * Math.PI * 2.0);
+                    float ring = 1.4f + (float)_rng.NextDouble() * 1.6f;
+                    Vector3 spot = new Vector3(
+                        threat.Position.X + (float)Math.Cos(angle) * ring,
+                        threat.Position.Y + (float)Math.Sin(angle) * ring,
+                        threat.Position.Z);
+                    ped.Task.GoTo(spot, 12000);
+                    MarkTasked(ped);
+                    record.LastReactTick = now;
+                    record.LastTaskTick = now;
+                    Stats.Gawkers++;
                     Stats.ReactionsTotal++;
                     return true;
                 }
@@ -466,8 +521,7 @@ namespace LivingLosSantos.Peds
                     }
                     else
                     {
-                        string scenario = AmbientScenarios[_rng.Next(AmbientScenarios.Length)];
-                        ped.Task.StartScenario(scenario, ped.Heading);
+                        ped.Task.StartScenario(PickRoutineScenario(), ped.Heading);
                     }
                     record.LastAmbientTick = now;
                     record.LastTaskTick = now;
@@ -477,6 +531,243 @@ namespace LivingLosSantos.Peds
                 }
                 catch { /* ambient is best effort */ }
             }
+        }
+
+        /// <summary>
+        /// Pedestrians panic at a wanted player. Wanted 1 star = cowering and edging away;
+        /// 2+ stars = sprinting for cover. Per-ped cooldown keeps it from looking robotic.
+        /// </summary>
+        private void DetectWantedFear(Ped player, Vector3 playerPos, int now)
+        {
+            if (!_settings.WantedFear) return;
+            int wanted = 0;
+            try { wanted = Game.Player.WantedLevel; } catch { return; }
+            if (wanted < _settings.WantedFearMinLevel) return;
+
+            Ped[] nearby = null;
+            try { nearby = World.GetNearbyPeds(playerPos, _settings.WantedFearRadius); }
+            catch { return; }
+            if (nearby == null) return;
+
+            int panicked = 0;
+            foreach (Ped ped in nearby)
+            {
+                if (panicked >= 4) break;
+                if (!Guard.IsSafeToAffectPed(ped, player)) continue;
+                if (ped.IsInVehicle() || ped.IsOnBike) continue;
+                PedRecord record = GetRecord(ped, now);
+                if (now - record.LastWantedFearTick < 15000) continue;
+                if (!Helpers.Roll(_settings.WantedFearChance, _rng)) continue;
+
+                try
+                {
+                    if (wanted <= 1)
+                    {
+                        ped.Task.Cower(4500);
+                    }
+                    else
+                    {
+                        ped.Task.FleeFrom(playerPos, 8000);
+                    }
+                    record.LastWantedFearTick = now;
+                    record.LastTaskTick = now;
+                    MarkTasked(ped);
+                    Stats.WantedPanics++;
+                    panicked++;
+                }
+                catch { /* fear is best effort */ }
+            }
+        }
+
+        /// <summary>
+        /// A car blowing past close to a standing ped: flinch. If it was really fast,
+        /// report a fleeting "dangerous driving" signal so others flinch too.
+        /// </summary>
+        private void DetectNearMiss(Ped player, Vector3 playerPos, int now)
+        {
+            if (!_settings.NearMiss) return;
+            if (!player.IsInVehicle()) return;
+            Vehicle vehicle = player.CurrentVehicle;
+            if (vehicle == null || !vehicle.Exists()) return;
+            float speed = 0f;
+            try { speed = vehicle.Speed; } catch { return; }
+            if (speed < _settings.NearMissSpeed) return;
+
+            Ped[] nearby = null;
+            try { nearby = World.GetNearbyPeds(vehicle.Position, _settings.NearMissRadius + 2f); }
+            catch { return; }
+            if (nearby == null) return;
+
+            int flinched = 0;
+            foreach (Ped ped in nearby)
+            {
+                if (flinched >= 3) break;
+                if (!Guard.IsSafeToAffectPed(ped, player)) continue;
+                if (ped.IsInVehicle() || ped.IsOnBike) continue;
+                float d = ped.Position.DistanceTo(vehicle.Position);
+                if (d > _settings.NearMissRadius) continue;
+                PedRecord record = GetRecord(ped, now);
+                if (now - record.LastNearMissTick < 10000) continue;
+                if (!Helpers.Roll(0.65f, _rng)) continue;
+
+                try
+                {
+                    ped.Task.Cower(3000);
+                    record.LastNearMissTick = now;
+                    record.LastTaskTick = now;
+                    MarkTasked(ped);
+                    Stats.NearMisses++;
+                    flinched++;
+                }
+                catch { /* near-miss is best effort */ }
+            }
+
+            // Very fast + deaths-wish: nearby peds "report" it via the threat bus.
+            if (_settings.NearMissDangerCall && speed > _settings.NearMissSpeed * 1.45f)
+            {
+                if (now - _lastDangerReportTick >= 8000)
+                {
+                    _lastDangerReportTick = now;
+                    _threats.Report(ThreatType.DangerousDriving, vehicle.Position, 16f, 0.5f, 6000, vehicle.Handle);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Bumping into a standing ped on foot: startled flinch or an annoyed
+        /// "watch where you're going" stance.
+        /// </summary>
+        private void DetectBumps(Ped player, Vector3 playerPos, int now)
+        {
+            if (!_settings.BumpReactions) return;
+            if (player.IsInVehicle()) return;
+            float playerSpeed = 0f;
+            try { playerSpeed = player.Speed; } catch { }
+            if (playerSpeed < 2.2f) return; // standing still: no reaction expected
+
+            Ped[] nearby = null;
+            try { nearby = World.GetNearbyPeds(playerPos, 2.0f); }
+            catch { return; }
+            if (nearby == null) return;
+
+            int bumped = 0;
+            foreach (Ped ped in nearby)
+            {
+                if (bumped >= 2) break;
+                if (!Guard.IsSafeToAffectPed(ped, player)) continue;
+                if (ped.IsInVehicle() || ped.IsOnBike) continue;
+                bool touching = false;
+                try { touching = ped.IsTouching(player); } catch { touching = ped.Position.DistanceTo(playerPos) < 1.1f; }
+                if (!touching) continue;
+
+                PedRecord record = GetRecord(ped, now);
+                if (now - record.LastBumpTick < 20000) continue;
+                record.LastBumpTick = now;
+
+                float roll = (float)_rng.NextDouble();
+                try
+                {
+                    if (roll < 0.45f)
+                    {
+                        ped.Task.Cower(2500);
+                    }
+                    else if (roll < 0.75f)
+                    {
+                        ped.Task.StartScenario("WORLD_HUMAN_STAND_IMPATIENT", ped.Heading);
+                    }
+                    else
+                    {
+                        ped.Task.FleeFrom(playerPos, 3000);
+                    }
+                    record.LastTaskTick = now;
+                    MarkTasked(ped);
+                    Stats.Bumps++;
+                    bumped++;
+                }
+                catch { /* bump is best effort */ }
+            }
+        }
+
+        /// <summary>
+        /// Time-of-day weighted pick of ambient solo scenarios. Morning rush
+        /// favors clipboards, lunch hours coffee, evenings smokes, nights drinks;
+        /// nightlife districts stay louder. Falls back to the original list.
+        /// </summary>
+        private string PickRoutineScenario()
+        {
+            if (!_settings.RoutinesEnabled)
+            {
+                return AmbientScenarios[_rng.Next(AmbientScenarios.Length)];
+            }
+
+            int hour = Districts.DistrictInfo.CurrentHour();
+            bool night = Districts.DistrictInfo.IsNight();
+            bool nightlife = false;
+            try
+            {
+                if (_settings.DistrictsEnabled)
+                {
+                    nightlife = Districts.DistrictInfo.GetProfile(Game.Player.Character.Position)
+                        == Districts.DistrictProfile.Nightlife;
+                }
+            }
+            catch { nightlife = false; }
+
+            // (scenario, weight) tuples; weights are relative.
+            var table = new List<KeyValuePair<string, int>>();
+            if (hour >= 7 && hour <= 10)
+            {
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_CLIPBOARD", 3));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_STAND_IMPATIENT", 2));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_STAND_MOBILE", 2));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_LEANING", 1));
+            }
+            else if (hour >= 11 && hour <= 14)
+            {
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_AA_COFFEE", 3));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_STAND_MOBILE", 2));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_CLIPBOARD", 2));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_LEANING", 2));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_DRINKING", 1));
+            }
+            else if (hour >= 17 && hour <= 21)
+            {
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_SMOKING", 2));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_DRINKING", 2));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_AA_COFFEE", 1));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_LEANING", 2));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_STAND_MOBILE", 2));
+            }
+            else if (night)
+            {
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_DRINKING", nightlife ? 4 : 2));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_SMOKING", 2));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_LEANING", 1));
+                if (nightlife)
+                {
+                    table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_MUSICIAN", 1));
+                    table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_DRINKING", 2));
+                }
+            }
+            else
+            {
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_SMOKING", 1));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_STAND_MOBILE", 2));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_LEANING", 2));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_AA_COFFEE", 1));
+                table.Add(new KeyValuePair<string, int>("WORLD_HUMAN_STAND_IMPATIENT", 1));
+            }
+
+            int total = 0;
+            foreach (var entry in table) total += entry.Value;
+            int pick = _rng.Next(total);
+            int acc = 0;
+            foreach (var entry in table)
+            {
+                acc += entry.Value;
+                if (pick < acc) return entry.Key;
+            }
+            return AmbientScenarios[_rng.Next(AmbientScenarios.Length)];
         }
 
         private void MarkTasked(Ped ped)

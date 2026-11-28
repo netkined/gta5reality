@@ -40,6 +40,18 @@ RandomVehicleDensity = -1
 ParkedVehicleDensity = 1.5
 PedDensity = banana
 
+[PedLife]
+Enable = true
+WantedFear = potato
+WantedFearRadius = 9999
+WantedFearMinLevel = -3
+WantedFearChance = 7
+NearMiss = definitely-not-a-bool
+NearMissSpeed = banana
+NearMissRadius = 99
+GawkerChance = 99
+GawkerRadius = -10
+
 [PedReactions]
 Enable = true
 Radius = 3
@@ -70,6 +82,9 @@ ChanceMinorAccidents = 0
 ChanceBreakdowns = 0
 ChanceInjured = 0
 ChanceConflicts = 0
+ChanceMusician = 7
+ChanceDogWalk = 9
+ChanceCornerDeal = 8
 
 [Limits]
 MaxSpawnedPeds = -5

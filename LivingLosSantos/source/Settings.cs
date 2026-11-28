@@ -57,6 +57,22 @@ namespace LivingLosSantos
         public bool AccidentReaction { get; private set; } = true;
         public int DriverCooldownMs { get; private set; } = 20000;
 
+        // [PedLife] — extra "the city is alive" behaviours for pedestrians
+        public bool PedLifeEnabled { get; private set; } = true;
+        public bool WantedFear { get; private set; } = true;
+        public float WantedFearRadius { get; private set; } = 35f;
+        public int WantedFearMinLevel { get; private set; } = 1;
+        public float WantedFearChance { get; private set; } = 0.6f;
+        public bool NearMiss { get; private set; } = true;
+        public float NearMissSpeed { get; private set; } = 14f;
+        public float NearMissRadius { get; private set; } = 2.4f;
+        public bool NearMissDangerCall { get; private set; } = true;
+        public bool BumpReactions { get; private set; } = true;
+        public bool GawkersEnabled { get; private set; } = true;
+        public float GawkerChance { get; private set; } = 0.35f;
+        public float GawkerRadius { get; private set; } = 25f;
+        public bool RoutinesEnabled { get; private set; } = true;
+
         // [RandomEvents]
         public bool EventsEnabled { get; private set; } = true;
         public float EventFrequencyMinutes { get; private set; } = 7f;
@@ -69,11 +85,17 @@ namespace LivingLosSantos
         public bool EnableBreakdowns { get; private set; } = true;
         public bool EnableInjuredPedestrians { get; private set; } = true;
         public bool EnableDriverConflicts { get; private set; } = true;
+        public bool EnableMusician { get; private set; } = true;
+        public bool EnableDogWalk { get; private set; } = true;
+        public bool EnableCornerDeal { get; private set; } = true;
         public float ChanceArguments { get; private set; } = 0.30f;
         public float ChanceMinorAccidents { get; private set; } = 0.20f;
         public float ChanceBreakdowns { get; private set; } = 0.25f;
         public float ChanceInjured { get; private set; } = 0.10f;
         public float ChanceConflicts { get; private set; } = 0.15f;
+        public float ChanceMusician { get; private set; } = 0.18f;
+        public float ChanceDogWalk { get; private set; } = 0.12f;
+        public float ChanceCornerDeal { get; private set; } = 0.15f;
 
         // [Limits]
         public int MaxSpawnedPeds { get; private set; } = 8;
@@ -124,6 +146,21 @@ namespace LivingLosSantos
             s.MaxAmbientPerScan = s.GetInt(ini, "PedReactions", "MaxAmbientPerScan", 2, 1, 8);
             s.PhoneUseChance = s.GetFloat(ini, "PedReactions", "PhoneUseChance", 0.4f, 0.0f, 1.0f);
 
+            s.PedLifeEnabled = s.GetBool(ini, "PedLife", "Enable", true);
+            s.WantedFear = s.GetBool(ini, "PedLife", "WantedFear", true);
+            s.WantedFearRadius = s.GetFloat(ini, "PedLife", "WantedFearRadius", 35f, 10f, 80f);
+            s.WantedFearMinLevel = s.GetInt(ini, "PedLife", "WantedFearMinLevel", 1, 1, 4);
+            s.WantedFearChance = s.GetFloat(ini, "PedLife", "WantedFearChance", 0.6f, 0.0f, 1.0f);
+            s.NearMiss = s.GetBool(ini, "PedLife", "NearMiss", true);
+            s.NearMissSpeed = s.GetFloat(ini, "PedLife", "NearMissSpeed", 14f, 8f, 40f);
+            s.NearMissRadius = s.GetFloat(ini, "PedLife", "NearMissRadius", 2.4f, 1f, 6f);
+            s.NearMissDangerCall = s.GetBool(ini, "PedLife", "NearMissDangerCall", true);
+            s.BumpReactions = s.GetBool(ini, "PedLife", "BumpReactions", true);
+            s.GawkersEnabled = s.GetBool(ini, "PedLife", "GawkersEnabled", true);
+            s.GawkerChance = s.GetFloat(ini, "PedLife", "GawkerChance", 0.35f, 0.0f, 1.0f);
+            s.GawkerRadius = s.GetFloat(ini, "PedLife", "GawkerRadius", 25f, 5f, 60f);
+            s.RoutinesEnabled = s.GetBool(ini, "PedLife", "RoutinesEnabled", true);
+
             s.TrafficEnabled = s.GetBool(ini, "Traffic", "Enable", true);
             s.TrafficRadius = s.GetFloat(ini, "Traffic", "Radius", 70f, 15f, 150f);
             s.TrafficScanIntervalMs = s.GetInt(ini, "Traffic", "ScanIntervalMs", 750, 250, 5000);
@@ -145,11 +182,17 @@ namespace LivingLosSantos
             s.EnableBreakdowns = s.GetBool(ini, "RandomEvents", "EnableBreakdowns", true);
             s.EnableInjuredPedestrians = s.GetBool(ini, "RandomEvents", "EnableInjuredPedestrians", true);
             s.EnableDriverConflicts = s.GetBool(ini, "RandomEvents", "EnableDriverConflicts", true);
+            s.EnableMusician = s.GetBool(ini, "RandomEvents", "EnableMusician", true);
+            s.EnableDogWalk = s.GetBool(ini, "RandomEvents", "EnableDogWalk", true);
+            s.EnableCornerDeal = s.GetBool(ini, "RandomEvents", "EnableCornerDeal", true);
             s.ChanceArguments = s.GetFloat(ini, "RandomEvents", "ChanceArguments", 0.30f, 0.0f, 1.0f);
             s.ChanceMinorAccidents = s.GetFloat(ini, "RandomEvents", "ChanceMinorAccidents", 0.20f, 0.0f, 1.0f);
             s.ChanceBreakdowns = s.GetFloat(ini, "RandomEvents", "ChanceBreakdowns", 0.25f, 0.0f, 1.0f);
             s.ChanceInjured = s.GetFloat(ini, "RandomEvents", "ChanceInjured", 0.10f, 0.0f, 1.0f);
             s.ChanceConflicts = s.GetFloat(ini, "RandomEvents", "ChanceConflicts", 0.15f, 0.0f, 1.0f);
+            s.ChanceMusician = s.GetFloat(ini, "RandomEvents", "ChanceMusician", 0.18f, 0.0f, 1.0f);
+            s.ChanceDogWalk = s.GetFloat(ini, "RandomEvents", "ChanceDogWalk", 0.12f, 0.0f, 1.0f);
+            s.ChanceCornerDeal = s.GetFloat(ini, "RandomEvents", "ChanceCornerDeal", 0.15f, 0.0f, 1.0f);
 
             s.MaxSpawnedPeds = s.GetInt(ini, "Limits", "MaxSpawnedPeds", 8, 0, 32);
             s.MaxSpawnedVehicles = s.GetInt(ini, "Limits", "MaxSpawnedVehicles", 4, 0, 16);
@@ -164,7 +207,10 @@ namespace LivingLosSantos
             }
 
             float weightSum = s.ChanceArguments + s.ChanceMinorAccidents + s.ChanceBreakdowns
-                + s.ChanceInjured + s.ChanceConflicts;
+                + s.ChanceInjured + s.ChanceConflicts
+                + (s.EnableMusician ? s.ChanceMusician : 0f)
+                + (s.EnableDogWalk ? s.ChanceDogWalk : 0f)
+                + (s.EnableCornerDeal ? s.ChanceCornerDeal : 0f);
             if (weightSum <= 0f)
             {
                 s.Warnings.Add("All RandomEvents.Chance* weights are zero; random events will never spawn.");

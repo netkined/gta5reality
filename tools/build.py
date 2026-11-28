@@ -575,7 +575,7 @@ def main() -> int:
 
     manifest = {
         "assembly": "LivingLosSantos.dll",
-        "version": "1.0.1.0",
+        "version": "1.1.0.0",
         "sha256": sha256_file(mod_out),
         "compiled_against": ".NET Framework 4.8 reference assemblies (mono/reference-assemblies, pinned) + SHVDN v3.6.0 API reference (self-built, assembly version 3.6.0.0)",
         "assembly_references": ".NET Framework 4.8 compatible (verified by tools/build.py hygiene check)",

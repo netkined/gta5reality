@@ -329,6 +329,209 @@ namespace LivingLosSantos.Events
         }
     }
 
+    // ================================================================== Street musician
+    /// <summary>
+    /// A busker performing on a sidewalk with the engine's musician scenario.
+    /// Up to two real idle peds nearby stop to watch (LookAt), which reads as
+    /// a small spontaneous audience.
+    /// </summary>
+    internal sealed class StreetMusicianEvent : ActiveEvent
+    {
+        private StreetMusicianEvent(EntityTracker tracker, float duration)
+            : base("street-musician", tracker, duration) { }
+
+        public static StreetMusicianEvent TrySpawn(ModSettings settings, ThreatBus threats, EntityTracker tracker, Random rng)
+        {
+            if (!tracker.CanSpawnPed()) return null;
+            if (!RandomEventsSystem.TryPickSidewalkPosition(rng, settings, out Vector3 pos)) return null;
+
+            var ev = new StreetMusicianEvent(tracker, settings.EventDurationSeconds * 1.5f);
+            try
+            {
+                float heading = (float)(rng.NextDouble() * 360.0);
+                Ped musician = World.CreateRandomPed(pos, heading);
+                if (musician == null || !musician.Exists()) return null;
+                tracker.RegisterOwned(musician, TrackedKind.Ped, "event:musician");
+                ev.SpawnedPeds.Add(musician);
+
+                musician.AlwaysKeepTask = true;
+                musician.BlockPermanentEvents = true;
+                try { musician.Task.StartScenario("WORLD_HUMAN_MUSICIAN", heading); }
+                catch { /* unknown scenario on this build: ped simply stands */ }
+
+                // Recruit a tiny audience from idle game peds who happen to pass by.
+                Ped[] near = World.GetNearbyPeds(pos, 7f);
+                int recruited = 0;
+                if (near != null)
+                {
+                    foreach (Ped ped in near)
+                    {
+                        if (recruited >= 2) break;
+                        if (ped == null || !ped.Exists() || ped.IsPlayer) continue;
+                        if (ped.IsInVehicle() || ped.IsOnBike) continue;
+                        if (!ped.IsIdle || ped.IsPersistent) continue;
+                        if (ped.PopulationType == EntityPopulationType.Mission
+                            || ped.PopulationType == EntityPopulationType.Replay) continue;
+                        try
+                        {
+                            ped.AlwaysKeepTask = true;
+                            ped.Task.LookAt(musician, 15000);
+                            ev.TaskedGamePeds.Add(ped);
+                            recruited++;
+                        }
+                        catch { /* audience is optional */ }
+                    }
+                }
+                return ev;
+            }
+            catch (Exception ex)
+            {
+                ModLog.Warn("StreetMusicianEvent spawn failed: " + ex.Message);
+                ev.End();
+                return null;
+            }
+        }
+    }
+
+    // ================================================================== Dog walk
+    /// <summary>
+    /// A person strolling a sheepdog through the block. The dog is an animal
+    /// ped model spawned by the mod and follows its owner via a follow-offset
+    /// task; the owner wanders a small circle and eventually the pair is cleaned up.
+    /// </summary>
+    internal sealed class DogWalkEvent : ActiveEvent
+    {
+        private DogWalkEvent(EntityTracker tracker, float duration)
+            : base("dog-walk", tracker, duration) { }
+
+        public static DogWalkEvent TrySpawn(ModSettings settings, ThreatBus threats, EntityTracker tracker, Random rng)
+        {
+            if (!tracker.CanSpawnPed()) return null;          // owner
+            if (!RandomEventsSystem.TryPickSidewalkPosition(rng, settings, out Vector3 pos)) return null;
+
+            var ev = new DogWalkEvent(tracker, settings.EventDurationSeconds * 1.6f);
+            try
+            {
+                float heading = (float)(rng.NextDouble() * 360.0);
+                Ped owner = World.CreateRandomPed(pos, heading);
+                if (owner == null || !owner.Exists()) return null;
+                tracker.RegisterOwned(owner, TrackedKind.Ped, "event:dogwalk");
+                ev.SpawnedPeds.Add(owner);
+
+                owner.AlwaysKeepTask = true;
+                owner.BlockPermanentEvents = true;
+                int durationMs = (int)(settings.EventDurationSeconds * 1.6f * 1000f);
+                owner.Task.WanderAround(pos, 10f);
+
+                // The sheepdog itself — an animal ped model, tracked as a spawned ped.
+                Model dogModel = new Model("a_c_shepherd");
+                Vector3 dogPos = pos + new Vector3(0.8f, 0.6f, 0f);
+                Ped dog = World.CreatePed(dogModel, dogPos, heading);
+                if (dog != null && dog.Exists())
+                {
+                    tracker.RegisterOwned(dog, TrackedKind.Ped, "event:dogwalk-dog");
+                    ev.SpawnedPeds.Add(dog);
+                    dog.AlwaysKeepTask = true;
+                    dog.BlockPermanentEvents = true;
+                    try
+                    {
+                        dog.Task.FollowToOffsetFromEntity(owner, new Vector3(0.9f, 0.9f, 0f),
+                            3.2f, durationMs, 9f, persistFollowing: true);
+                    }
+                    catch
+                    {
+                        // Follow failed (SHVDN/build quirk): keep the dog wandering loosely instead.
+                        try { dog.Task.WanderAround(pos, 9f); } catch { /* best effort */ }
+                    }
+                }
+                // If the dog failed to spawn, the walk still works — person out with air.
+                return ev;
+            }
+            catch (Exception ex)
+            {
+                ModLog.Warn("DogWalkEvent spawn failed: " + ex.Message);
+                ev.End();
+                return null;
+            }
+        }
+    }
+
+    // ================================================================== Corner deal
+    /// <summary>
+    /// Two peds leaning against a parked car having a hushed, suspicious-looking
+    /// chat — the universal "shady corner" vignette. Completely legal, all vibe.
+    /// </summary>
+    internal sealed class CornerDealEvent : ActiveEvent
+    {
+        private CornerDealEvent(EntityTracker tracker, float duration)
+            : base("corner-deal", tracker, duration) { }
+
+        public static CornerDealEvent TrySpawn(ModSettings settings, ThreatBus threats, EntityTracker tracker, Random rng)
+        {
+            if (tracker.SpawnedVehicles > settings.MaxSpawnedVehicles - 1) return null;
+            if (tracker.SpawnedPeds > settings.MaxSpawnedPeds - 2) return null;
+            if (!RandomEventsSystem.TryPickStreetPosition(rng, settings, out Vector3 pos, out float heading)) return null;
+
+            var ev = new CornerDealEvent(tracker, settings.EventDurationSeconds * 1.3f);
+            try
+            {
+                Vector3 forward = Forward(heading);
+                Vector3 right = new Vector3(forward.Y, -forward.X, 0f);
+                float side = rng.NextDouble() < 0.5 ? 1f : -1f;
+                Vector3 parkPos = pos + right * 2.6f * side;
+
+                Vehicle car = World.CreateRandomVehicle(parkPos, heading);
+                if (car == null || !car.Exists()) return null;
+                tracker.RegisterOwned(car, TrackedKind.Vehicle, "event:corner-deal");
+                ev.SpawnedVehicles.Add(car);
+                try { car.IsEngineRunning = false; } catch { }
+
+                Ped a = World.CreateRandomPed(parkPos + forward * 2.1f);
+                Ped b = World.CreateRandomPed(parkPos - forward * 0.6f);
+                if (a == null || !a.Exists())
+                {
+                    if (b != null && b.Exists()) EntityTracker.SafeDelete(b);
+                    EntityTracker.SafeDelete(car);
+                    return null;
+                }
+                tracker.RegisterOwned(a, TrackedKind.Ped, "event:corner-deal");
+                ev.SpawnedPeds.Add(a);
+                if (b != null && b.Exists())
+                {
+                    tracker.RegisterOwned(b, TrackedKind.Ped, "event:corner-deal");
+                    ev.SpawnedPeds.Add(b);
+                }
+
+                a.AlwaysKeepTask = true;
+                a.BlockPermanentEvents = true;
+                float facingA = (float)(rng.NextDouble() * 360.0);
+                try { a.Task.StartScenario("WORLD_HUMAN_LEANING", facingA); } catch { }
+
+                if (b != null && b.Exists())
+                {
+                    b.AlwaysKeepTask = true;
+                    b.BlockPermanentEvents = true;
+                    string scenarioB = rng.NextDouble() < 0.35 ? "WORLD_HUMAN_SMOKING" : "WORLD_HUMAN_LEANING";
+                    try { b.Task.StartScenario(scenarioB, b.Heading); } catch { }
+                    try { a.Task.LookAt(b, 15000); } catch { }
+                }
+                return ev;
+            }
+            catch (Exception ex)
+            {
+                ModLog.Warn("CornerDealEvent spawn failed: " + ex.Message);
+                ev.End();
+                return null;
+            }
+        }
+
+        private static Vector3 Forward(float headingDeg)
+        {
+            float rad = headingDeg * (float)Math.PI / 180f;
+            return new Vector3((float)Math.Sin(rad), (float)Math.Cos(rad), 0f);
+        }
+    }
+
     // ================================================================== Driver conflict
     /// <summary>
     /// Two cars nose-to-nose on a street, both drivers out, gesturing at each other.

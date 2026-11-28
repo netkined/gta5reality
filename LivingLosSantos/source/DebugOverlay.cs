@@ -29,6 +29,10 @@ namespace LivingLosSantos
                 .Append(" rec=").Append(peds.Stats.Records)
                 .Append(" help=").Append(peds.Stats.Helps)
                 .Append(" ambient=").Append(peds.Stats.AmbienceAssigned).Append('\n');
+            text.Append("life: panic=").Append(peds.Stats.WantedPanics)
+                .Append(" nearmiss=").Append(peds.Stats.NearMisses)
+                .Append(" bumps=").Append(peds.Stats.Bumps)
+                .Append(" gawkers=").Append(peds.Stats.Gawkers).Append('\n');
             text.Append("traffic: drivers=").Append(traffic.Stats.ProfiledDrivers)
                 .Append(" touched=").Append(traffic.Stats.DriversTouched)
                 .Append(" accidents=").Append(traffic.Stats.AccidentsDetected)
@@ -41,7 +45,10 @@ namespace LivingLosSantos
                 .Append(" crash=").Append(events.Stats.MinorAccidents)
                 .Append(" brk=").Append(events.Stats.Breakdowns)
                 .Append(" inj=").Append(events.Stats.InjuredPedestrians)
-                .Append(" fight=").Append(events.Stats.DriverConflicts).Append(")\n");
+                .Append(" fight=").Append(events.Stats.DriverConflicts)
+                .Append(" musk=").Append(events.Stats.Musicians)
+                .Append(" dog=").Append(events.Stats.DogWalks)
+                .Append(" deal=").Append(events.Stats.CornerDeals).Append(")\n");
             text.Append("threats=").Append(threats.Count)
                 .Append(" | spawned: peds=").Append(tracker.SpawnedPeds)
                 .Append(" vehicles=").Append(tracker.SpawnedVehicles)
