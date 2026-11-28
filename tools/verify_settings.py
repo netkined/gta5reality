@@ -116,11 +116,14 @@ for w in warnings:
 """
 
 
-def prepare_dir(verify_dir: Path, work_dir: Path, dist_dir: Path) -> None:
+def prepare_dir(verify_dir: Path, work_dir: Path, dist_dir: Path,
+                mod_dll: Path | None, shvdn_dll: Path | None) -> None:
     shutil.rmtree(verify_dir, ignore_errors=True)
     verify_dir.mkdir(parents=True)
-    shutil.copy2(dist_dir / "LivingLosSantos.dll", verify_dir / "LivingLosSantos.dll")
-    shutil.copy2(work_dir / "ref" / "ScriptHookVDotNet3.dll", verify_dir / "ScriptHookVDotNet3.dll")
+    mod_dll = mod_dll or dist_dir / "LivingLosSantos.dll"
+    shvdn_dll = shvdn_dll or work_dir / "ref" / "ScriptHookVDotNet3.dll"
+    shutil.copy2(mod_dll, verify_dir / "LivingLosSantos.dll")
+    shutil.copy2(shvdn_dll, verify_dir / "ScriptHookVDotNet3.dll")
     # compile-time shims are needed at load time too, so the runtime can resolve
     # System.Windows.Forms/System.Drawing (Keys, Color...) referenced by the mod
     for shim in ("System.Drawing.dll", "System.Windows.Forms.dll", "System.CodeDom.dll"):
@@ -165,6 +168,10 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--work", type=Path, default=REPO_ROOT / ".build")
     parser.add_argument("--dist", type=Path, default=REPO_ROOT / "dist")
+    parser.add_argument("--mod-dll", type=Path, default=None,
+                        help="override the LivingLosSantos.dll to test (defaults to dist/LivingLosSantos.dll)")
+    parser.add_argument("--shvdn-dll", type=Path, default=None,
+                        help="override the reference ScriptHookVDotNet3.dll (defaults to work/ref/ScriptHookVDotNet3.dll)")
     parser.add_argument("--keep", action="store_true", help="keep temp verify dirs")
     args = parser.parse_args()
 
@@ -176,7 +183,7 @@ def main() -> int:
 
     # --- scenario 1: shipped INI must load cleanly --------------------------
     scenario = work / "settings-verify-shipped"
-    prepare_dir(scenario, work, args.dist)
+    prepare_dir(scenario, work, args.dist, args.mod_dll, args.shvdn_dll)
     shutil.copy2(REPO_ROOT / "LivingLosSantos" / "LivingLosSantos.ini", scenario / "LivingLosSantos.ini")
     output = run_probe(scenario, runtime_config, dotnet_root)
     props, warn_count, warnings = parse_props(output)
@@ -188,7 +195,7 @@ def main() -> int:
 
     # --- scenario 2: hostile INI must clamp, never crash --------------------
     scenario = work / "settings-verify-hostile"
-    prepare_dir(scenario, work, args.dist)
+    prepare_dir(scenario, work, args.dist, args.mod_dll, args.shvdn_dll)
     (scenario / "LivingLosSantos.ini").write_text(HOSTILE_INI, encoding="utf-8")
     output = run_probe(scenario, runtime_config, dotnet_root)
     props, warn_count, warnings = parse_props(output)

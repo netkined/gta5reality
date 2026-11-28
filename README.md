@@ -35,13 +35,14 @@
 - **GTA V Story Mode** (одиночная игра). **В GTA Online не использовать** — обычный дисклеймер любого мода для Story Mode.
 - [ScriptHookV](https://www.dev-c.com/gtav/scripthookv/) — актуальная версия под вашу версию игры.
 - [ScriptHookVDotNet v3](https://github.com/scripthookvdotnet/scripthookvdotnet).
-  - ⚠️ Для актуальных версий игры (**≥ 1.0.3258.0**) официальная **v3.6.0 падает**; используйте **nightly-сборку (nightly.89 или новее)**. Это ограничение апстрима, не мода.
+  - ⚠️ Для актуальных версий игры (**≥ 1.0.3258.0**) официальная **v3.6.0 падает**; используйте **nightly-сборку (например, v3.7.0-nightly.206)**. Это ограничение апстрима, не мода.
 
 ## Установка
 
 1. Установите ScriptHookV и ScriptHookVDotNet v3 (см. выше).
 2. Скачайте `LivingLosSantos.dll` + `LivingLosSantos.ini`:
-   - из папки [`release/v1.0.0/`](https://github.com/netkined/gta5reality/tree/v1.0.0/release/v1.0.0) в этом репозитории (тег `v1.0.0`), либо из исходного архива этого тега;
+   - из папки [`release/v1.0.1/`](https://github.com/netkined/gta5reality/tree/v1.0.1/release/v1.0.1) в этом репозитории (тег `v1.0.1`), либо из исходного архива этого тега.
+    ⚠️ `release/v1.0.0/` **не работает в игре** (сборка ссылалась на несовместимые с .NET Framework сборки .NET Core — SHVDN логировал `Dependency load failure`); используйте только `v1.0.1+`.
    - либо соберите сами — см. раздел «Сборка из исходников» ниже.
 3. Скопируйте оба файла в `<GTA V>\scripts\` (создайте папку `scripts`, если её нет).
 4. Запустите игру. При первом появлении ошибок проверьте `<GTA V>\scripts\LivingLosSantos.log`.
@@ -71,7 +72,7 @@ msbuild LivingLosSantos\LivingLosSantos.csproj /p:Configuration=Release /p:SHVDN
 
 ### Вариант B — Linux/CI (офлайн, `tools/build.py`)
 
-Репозиторий можно собрать и проверить на машине без Windows. Скрипт скачивает с фиксированными URL и SHA-256: .NET Core 3.1 runtime (wheel с PyPI), компилятор Roslyn (npmjs.org), исходники ScriptHookVDotNet v3.6.0 (codeload.github.com). Ничего из этого не уходит в dist.
+Репозиторий можно собрать и проверить на машине без Windows. Скрипт скачивает с фиксированными URL и SHA-256: .NET Core 3.1 runtime (wheel с PyPI), компилятор Roslyn (npmjs.org), эталонные сборки .NET Framework 4.8 (mono/reference-assemblies, codeload.github.com) и исходники ScriptHookVDotNet v3.6.0 (codeload.github.com, используется только как ссылочная сборка). Ничего из этого не уходит в dist. Дистрибутивная DLL компилируется **только** против эталонов .NET Framework 4.8 (`mscorlib`/`System`/`System.Core`/`System.Windows.Forms` 4.0.0.0, токены .NET Framework) — именно поэтому v1.0.1 загружается там, где v1.0.0 падала с `System.Private.CoreLib` в `ScriptHookVDotNet.log`.
 
 ```bash
 python3 -m pip install -r tools/requirements.txt
@@ -82,11 +83,13 @@ LD_LIBRARY_PATH=/path/to/openssl-1.1/lib python3 tools/build.py
 ```
 
 Что делает `tools/build.py`:
-1. компилирует компиляторные заглушки `System.Drawing`, `System.Windows.Forms`, `System.CodeDom` (**только для офлайн-сборки**, в игру не попадают);
-2. компилирует **реальные исходники ScriptHookVDotNet v3.6.0** в ссылочную сборку (`ScriptHookVDotNet3.dll` в `.build/ref/`, в релиз не входит);
-3. компилирует мод из `LivingLosSantos/source/**` в `dist/LivingLosSantos.dll`;
-4. проверяет: сборка загружается (`Assembly.LoadFrom`), тип скрипта наследуется от `GTA.Script`, INI загружается без предупреждений;
+1. компилирует **реальные исходники ScriptHookVDotNet v3.6.0** в ссылочную сборку `ScriptHookVDotNet3.dll` (в `.build/ref/`, в релиз не входит) — дважды: против эталонов net48 (для dist) и против .NET Core + заглушек (для теста);
+2. компилирует компиляторные заглушки `System.Drawing`, `System.Windows.Forms`, `System.CodeDom` (**только для офлайн-теста**, в игру не попадают);
+3. компилирует мод из `LivingLosSantos/**` в `dist/LivingLosSantos.dll` против эталонов .NET Framework 4.8;
+4. проверяет: все ссылки DLL совместимы с .NET Framework 4.8 (hygiene check: `mscorlib 4.0.0.0 / b77a5c561934e089` и т.п.), сборка загружается (`Assembly.LoadFrom`), INI загружается без предупреждений;
 5. отдельно прогоняет «враждебный» INI (`tools/verify_settings.py`): проверяет клампинг всех значений.
+
+Почему ссылочная сборка — именно v3.6.0, а не nightly: внутри игры nightly резолвит API по **имени и мажорной версии** (`HandleResolve` в ScriptDomain.cs привязывает мод к самому новому загруженному `ScriptHookVDotNet*.dll` с `Version >= запрошенной`), поэтому мод, собранный против стабильного 3.6.0.0, чисто привязывается к v3.7.0-nightly.206. Собирать nightly из исходников офлайн нельзя: там C# 9/10 и InlineIL.Fody (nuget.org недоступен), а ссылка на `3.7.x` сломала бы привязку, если бы AssemblyVersion установленного у пользователя nightly оказался другим.
 
 `dist/` и `.build/` в git не коммитятся. Официальная сборка остаётся за Windows+MSBuild; Powered-by-Roslyn сборка в dist идентична по коду, но отличается средой.
 

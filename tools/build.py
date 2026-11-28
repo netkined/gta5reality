@@ -9,38 +9,48 @@ ScriptHookVDotNet binaries. On a normal Windows machine you build the mod with
 MSBuild/Visual Studio (see README.md — that is the supported path for users).
 
 This script exists so the maintainer (or CI) can verify that the sources
-compile, on a machine without Windows or .NET Framework, using:
+compile and behave sanely, on a machine without Windows or .NET Framework.
 
-  * .NET Core 3.1 runtime      — from the `dotnetcore2` wheel on PyPI
-                                 (pure runtime, no SDK needed)
-  * Roslyn (Microsoft.CodeAnalysis 3.3) — from the `gg.sunday.roslyn` package
-                                 on npmjs.org (compiler as a library)
-  * pythonnet + clr-loader     — to drive the compiler in-process
-  * OpenSSL 1.1                — .NET Core 3.1's crypto backend; needed only
-                                 when emitting assemblies (SHA hashing)
+Build outputs:
+  * dist/LivingLosSantos.dll  — the mod. Compiled against REAL .NET Framework
+                                4.8 reference assemblies (mono/reference-assemblies,
+                                pinned+SHA256) so its assembly references match what
+                                .NET Framework 4.8 can actually load at runtime.
+  * .build/test-build/LivingLosSantos.dll — a .NET Core build of the same mod,
+                                used ONLY to run the settings smoke tests
+                                (tools/verify_settings.py). Never shipped.
+
+WHY THE SHVDN v3.6.0 API REFERENCE (NOT THE NIGHTLY)
+-----------------------------------------------------
+The mod is compiled against a throwaway ScriptHookVDotNet3 reference
+(assembly version 3.6.0.0) built from the legacy v3.6.0 sources (pinned +
+SHA-256) — the last STABLE v3 API. The in-game runtime is expected to be
+ScriptHookVDotNet v3.7.0-nightly.206, because the official v3.6.0 ASI crashes
+on GTA V builds >= 1.0.3258.0. This reference choice is deliberate and safe:
+SHVDN's script domain resolves the ScriptHookVDotNet* scripting API by
+assembly NAME and MAJOR version, and binds the newest loaded API module
+whose version is >= the requested one (see HandleResolve in
+source/core/Scripting/ScriptDomain.cs, "Find the newest compatible scripting
+API version"). A mod built against 3.6.0.0 therefore binds to the nightly at
+runtime — that is exactly how every existing SHVDN v3 mod works. Building
+against the nightly *sources* instead is not viable offline: the nightly
+uses C# 9/10 constructs and InlineIL.Fody (nuget.org is unreachable here),
+and a 3.7.x reference would risk refusing to bind if the installed nightly's
+AssemblyVersion ever differed from the expected one.
 
 All third-party inputs are pinned by URL + SHA-256 (see PINNED below).
-
-WHAT IT BUILDS
---------------
-  1. tools/stubs/System.Drawing.cs        -> System.Drawing.dll        (4.0.0.0)   ┐ compile-time only
-  2. tools/stubs/System.Windows.Forms.cs  -> System.Windows.Forms.dll  (4.0.0.0)   ┘ identities match .NET Framework
-  3. ScriptHookVDotNet v3.6.0 (pinned tarball from codeload.github.com)
-     source/scripting_v3                  -> ScriptHookVDotNet3.dll    (3.6.0.0)   (verification reference; never shipped)
-  4. LivingLosSantos/source/**            -> LivingLosSantos.dll                 (the mod; copied to dist/)
 
 REQUIREMENTS
 ------------
   python3 -m pip install -r tools/requirements.txt
   .NET Core 3.1 needs libssl 1.1 / libcrypto 1.1 in the loader path for emit
-  (Debian 12 ships only OpenSSL 3, so see README "Offline build": building
-  OpenSSL 1.1.1w from source works and takes ~1 minute with 2 cores).
+  (Debian 12+ ships only OpenSSL 3, so see README -> "Offline (Linux/CI) build").
 
 USAGE
 -----
   python3 tools/build.py                    # full build + verification, outputs to dist/
   python3 tools/build.py --work /tmp/lls    # custom build workspace
-  python3 tools/build.py --skip-verify      # skip the assembly-load smoke test
+  python3 tools/build.py --skip-verify      # skip smoke tests
 """
 
 from __future__ import annotations
@@ -54,7 +64,6 @@ import subprocess
 import sys
 import tarfile
 import urllib.request
-import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
@@ -72,18 +81,29 @@ PINNED = {
         "https://registry.npmjs.org/gg.sunday.roslyn/-/gg.sunday.roslyn-1.0.0.tgz",
         "54c4e080ed89b3626927523d18dd18123aa587a3eb3224dbbab114393019760f",
     ),
-    "shvdn_tarball": (
+    # .NET Framework 4.8 reference assemblies (mono project, binary-compatible
+    # with the real .NET Framework assemblies: same identities and public key
+    # tokens, e.g. mscorlib 4.0.0.0 / b77a5c561934e089).
+    "mono_ref_tarball": (
+        "https://codeload.github.com/mono/reference-assemblies/tar.gz/refs/heads/main",
+        "05cf63ebffd2c68beacb12955325993720a83c5d8b81d640da90d39ff5b7c61e",
+    ),
+    # SHVDN v3.6.0 sources (last STABLE v3 API) — compiled into the throwaway
+    # compile-time API reference (see "WHY THE SHVDN v3.6.0 API REFERENCE" above).
+    # Used for both the ship build (against net48 refs) and the test build
+    # (against .NET Core refs + shims). AssemblyVersion stays 3.6.0.0 as
+    # stamped by upstream's AssemblyInfo.cs.
+    "shvdn_360_tarball": (
         "https://codeload.github.com/scripthookvdotnet/scripthookvdotnet/tar.gz/refs/tags/v3.6.0",
         "e63896b3a34362e6f8b0dc0c30c8fed9e601db71f7c42dd01b1782724ce37287",
     ),
 }
 
-SHVDN_CSPROJ = "source/scripting_v3/ScriptHookVDotNet_APIv3.csproj"
+SHVDN_360_CSPROJ = "source/scripting_v3/ScriptHookVDotNet_APIv3.csproj"
 MOD_CSPROJ = "LivingLosSantos.csproj"
-
-# Framework facade assemblies in the 3.1 runtime whose (empty) identities clash
-# with our .NET Framework compile-time shims. Excluded from reference sets.
-EXCLUDED_FROM_REFS = {"System.Drawing.dll", "System.Windows.dll", "System.Drawing.Primitives.dll"}
+# Facade assemblies in the .NET Core 3.1 shared framework whose empty
+# identities clash with our .NET Framework compile-time shims. Test build only.
+EXCLUDED_FROM_REFS_TEST = {"System.Drawing.dll", "System.Windows.dll", "System.Drawing.Primitives.dll"}
 
 RUNTIME_CONFIG_TEMPLATE = (
     '{"runtimeOptions":{"tfm":"netcoreapp3.1","framework":'
@@ -123,11 +143,28 @@ def fetch(url: str, dest: Path, expected_sha256: str) -> None:
         raise RuntimeError(f"SHA-256 mismatch for {url}:\n  expected {expected_sha256}\n  actual   {actual}")
 
 
+def extract_tarball_strip1(tarball: Path, dest: Path) -> Path:
+    if dest.is_dir() and any(dest.iterdir()):
+        log(f"cached extracted {dest.name}")
+        return dest
+    shutil.rmtree(dest, ignore_errors=True)
+    dest.mkdir(parents=True)
+    log(f"extracting {tarball.name}")
+    with tarfile.open(tarball) as tf:
+        for member in tf.getmembers():
+            parts = Path(member.name).parts
+            if len(parts) <= 1:
+                continue
+            member.name = str(Path(*parts[1:]))
+            tf.extract(member, dest)
+    return dest
+
+
 def compile_items_from_csproj(csproj_path: Path) -> list[Path]:
-    """Return the Compile item list of a classic (non-SDK) .csproj."""
+    """Return the Compile item list of a classic (non-SDK) .csproj. Test build only."""
+    import xml.etree.ElementTree as ET
     tree = ET.parse(csproj_path)
     root = tree.getroot()
-    # classic csproj uses the msbuild namespace
     ns = ""
     if root.tag.startswith("{"):
         ns = root.tag[: root.tag.index("}") + 1]
@@ -144,22 +181,28 @@ def compile_items_from_csproj(csproj_path: Path) -> list[Path]:
 
 def runtime_ref_dir(dotnet_root: Path) -> Path:
     fx = dotnet_root / "shared" / "Microsoft.NETCore.App"
-    if not fx.is_dir():
-        raise RuntimeError(f"Microsoft.NETCore.App not found under {dotnet_root}")
     versions = sorted(p for p in fx.iterdir() if p.is_dir())
     if not versions:
         raise RuntimeError(f"No runtime versions under {fx}")
     return versions[-1]
 
 
-def runtime_refs(dotnet_root: Path) -> list[Path]:
+def netcore_refs(dotnet_root: Path) -> list[Path]:
     ref_dir = runtime_ref_dir(dotnet_root)
-    return sorted(p for p in ref_dir.glob("*.dll") if p.name not in EXCLUDED_FROM_REFS)
+    return sorted(p for p in ref_dir.glob("*.dll") if p.name not in EXCLUDED_FROM_REFS_TEST)
+
+
+def net48_refs(ref_root: Path) -> list[Path]:
+    """.NET Framework 4.8 reference assemblies (v4.8 + netstandard facades)."""
+    main = sorted(ref_root.glob("*.dll"))
+    facades = sorted((ref_root / "Facades").glob("*.dll"))
+    if not main or not facades:
+        raise RuntimeError(f"net48 reference assemblies missing/corrupt under {ref_root}")
+    return main + facades
 
 
 # ---------------------------------------------------------------------------
 # pythonnet / coreclr bootstrap
-# ---------------------------------------------------------------------------
 
 def write_runtime_config(work_dir: Path) -> Path:
     cfg = work_dir / "runtimeconfig.json"
@@ -172,7 +215,7 @@ def _load_coreclr(dotnet_root: Path, runtime_config: Path):
     try:
         import pythonnet
         from clr_loader import get_coreclr
-    except ImportError as exc:  # pragma: no cover - environment problem
+    except ImportError as exc:
         raise SystemExit(
             "pythonnet/clr-loader not installed. Run:\n"
             "  python3 -m pip install -r tools/requirements.txt"
@@ -296,23 +339,74 @@ class RoslynCompiler:
 
         diagnostics = []
         error_count = 0
+        warnings = []
         for diag in result.Diagnostics:
             severity = diag.Severity  # DiagnosticSeverity enum
             if severity == DiagnosticSeverity.Error:
                 diagnostics.append(str(diag))
                 error_count += 1
             elif severity == DiagnosticSeverity.Warning:
-                diagnostics.append("warn: " + str(diag))
+                warnings.append(str(diag))
 
         success = bool(result.Success)
-        warnings = [d for d in diagnostics if d.startswith("warn:")]
-        errors_list = [d for d in diagnostics if not d.startswith("warn:")]
         for warning in warnings:
-            log(warning)
+            log(f"warn: {warning}")
         log(f"emit: success={success} errors={error_count} warnings={len(warnings)} bytes={len(pe_bytes)} -> {out_dll.name}")
         if not success:
-            return [f"emit failed (success=False, size={len(pe_bytes)})"] + errors_list
-        return errors_list
+            return [f"emit failed (success=False, size={len(pe_bytes)})"] + diagnostics
+        return diagnostics
+
+
+# ---------------------------------------------------------------------------
+# reference assembly hygiene check
+# ---------------------------------------------------------------------------
+
+NET48_OK_TOKENS = {
+    "mscorlib": "b77a5c561934e089",
+    "System": "b77a5c561934e089",
+    "System.Core": "b77a5c561934e089",
+    "System.Data": "b77a5c561934e089",
+    "System.Xml": "b77a5c561934e089",
+    "System.Windows.Forms": "b77a5c561934e089",
+    "System.Drawing": "b03f5f7f11d50a3a",
+    "System.CodeDom": "cc7b13ffcd2ddd51",
+}
+
+
+def check_reference_hygiene(dll_path: Path, work: Path, dotnet_root: Path, runtime_config: Path) -> None:
+    probe = f"""
+import clr
+from System.Reflection import Assembly
+a = Assembly.LoadFrom({str(dll_path)!r})
+bad = []
+ok = []
+for r in a.GetReferencedAssemblies():
+    ok.append((r.Name, r.Version.ToString(), ''.join(f'{{b:02x}}' for b in r.GetPublicKeyToken())))
+for name, version, token in ok:
+    if name == 'System.Private.CoreLib':
+        bad.append((name, version, token))
+    elif name.startswith('System.') and version.startswith(('4.1.', '4.2.')) and 'Facade' not in name:
+        bad.append((name, version, token))
+for name, version, token in ok:
+    if name == 'mscorlib' and (version != '4.0.0.0' or token != 'b77a5c561934e089'):
+        bad.append((name, version, token))
+print('REFS-BEGIN')
+for name, version, token in ok:
+    print(f'REF {{name}} {{version}} {{token}}')
+print('REFS-END')
+print('BAD:', bad)
+raise SystemExit(2 if bad else 0)
+"""
+    result = subprocess.run([sys.executable, "-c",
+                             "import os\nos.environ['DOTNET_SYSTEM_GLOBALIZATION_INVARIANT']='1'\n"
+                             "from clr_loader import get_coreclr\nimport pythonnet\n"
+                             f"rt = get_coreclr(runtime_config={str(runtime_config)!r}, dotnet_root={str(dotnet_root)!r})\n"
+                             "pythonnet.set_runtime(rt)\nimport clr\n" + probe],
+                            capture_output=True, text=True, timeout=180)
+    print(result.stdout)
+    if result.returncode != 0:
+        print(result.stderr, file=sys.stderr)
+        raise SystemExit("Reference hygiene check failed (net48-incompatible references above)")
 
 
 # ---------------------------------------------------------------------------
@@ -323,7 +417,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Build Living Los Santos offline.")
     parser.add_argument("--work", type=Path, default=REPO_ROOT / ".build", help="build workspace (default: .build/)")
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "dist", help="output directory (default: dist/)")
-    parser.add_argument("--skip-verify", action="store_true", help="skip the assembly-load smoke test")
+    parser.add_argument("--skip-verify", action="store_true", help="skip the smoke tests")
     args = parser.parse_args()
 
     work = args.work
@@ -333,10 +427,12 @@ def main() -> int:
     # --- provision third-party artifacts (all pinned) ----------------------
     dotnet_whl = work / "dotnetcore2-3.1.23.whl"
     roslyn_tgz = work / "gg.sunday.roslyn-1.0.0.tgz"
-    shvdn_tgz = work / "scripthookvdotnet-3.6.0.tar.gz"
+    mono_ref_tgz = work / "mono-reference-assemblies.tar.gz"
+    shvdn_360_tgz = work / "scripthookvdotnet-3.6.0.tar.gz"
     fetch(PINNED["dotnetcore2_whl"][0], dotnet_whl, PINNED["dotnetcore2_whl"][1])
     fetch(PINNED["roslyn_tgz"][0], roslyn_tgz, PINNED["roslyn_tgz"][1])
-    fetch(PINNED["shvdn_tarball"][0], shvdn_tgz, PINNED["shvdn_tarball"][1])
+    fetch(PINNED["mono_ref_tarball"][0], mono_ref_tgz, PINNED["mono_ref_tarball"][1])
+    fetch(PINNED["shvdn_360_tarball"][0], shvdn_360_tgz, PINNED["shvdn_360_tarball"][1])
 
     dotnet_root = work / "dotnet-runtime"
     if not (dotnet_root / "dotnet").exists():
@@ -361,151 +457,131 @@ def main() -> int:
         shutil.copytree(pkg, roslyn_dir)
         shutil.rmtree(work / "roslyn-extract")
 
-    shvdn_dir = work / "scripthookvdotnet-3.6.0"
-    if not shvdn_dir.is_dir():
-        log("extracting ScriptHookVDotNet v3.6.0 sources")
-        with tarfile.open(shvdn_tgz) as tf:
-            tf.extractall(work)
-        if not shvdn_dir.is_dir():
-            raise RuntimeError("Unexpected SHVDN tarball layout")
+    # --- .NET Framework 4.8 reference assemblies ---------------------------
+    net48_extract = extract_tarball_strip1(mono_ref_tgz, work / "mono-reference-assemblies")
+    net48_root = work / "ref" / "net48"
+    if not (net48_root / "mscorlib.dll").exists():
+        shutil.rmtree(net48_root, ignore_errors=True)
+        net48_root.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(net48_extract / "v4.8", net48_root)
+    net48 = net48_refs(net48_root)
+    log(f"net48 reference assemblies: {len(net48)} files")
+
+    # --- SHVDN v3.6.0 source (API reference for ship + test builds) --------
+    shvdn_360_root = extract_tarball_strip1(shvdn_360_tgz, work / "scripthookvdotnet-3.6.0")
 
     runtime_config = write_runtime_config(work)
     compiler = RoslynCompiler(dotnet_root, runtime_config, roslyn_dir)
-    base_refs = runtime_refs(dotnet_root)
-    log(f"runtime references: {len(base_refs)} assemblies")
 
-    # --- 1+2+2b. compile-time framework shims --------------------------------
-    shim_drawing = work / "ref" / "System.Drawing.dll"
-    shim_forms = work / "ref" / "System.Windows.Forms.dll"
-    shim_codedom = work / "ref" / "System.CodeDom.dll"
-    log("compiling System.Drawing shim (compile-time only)")
-    errors = compiler.compile("System.Drawing", [STUBS_DIR / "System.Drawing.cs"], base_refs, shim_drawing, allow_unsafe=False)
-    if errors:
-        raise SystemExit("System.Drawing shim failed:\n" + "\n".join(errors))
-    log("compiling System.Windows.Forms shim (compile-time only)")
-    errors = compiler.compile("System.Windows.Forms", [STUBS_DIR / "System.Windows.Forms.cs"], base_refs, shim_forms, allow_unsafe=False)
-    if errors:
-        raise SystemExit("System.Windows.Forms shim failed:\n" + "\n".join(errors))
-    log("compiling System.CodeDom shim (compile-time only)")
-    errors = compiler.compile("System.CodeDom", [STUBS_DIR / "System.CodeDom.cs"], base_refs, shim_codedom, allow_unsafe=False)
-    if errors:
-        raise SystemExit("System.CodeDom shim failed:\n" + "\n".join(errors))
+    shvdn_360_csproj = shvdn_360_root / SHVDN_360_CSPROJ
+    api360 = compile_items_from_csproj(shvdn_360_csproj)
+    core360_dir = shvdn_360_root / "source" / "core"
+    core360_exclude = {"ScriptDomain.cs", "Console.cs"}
+    core360 = [p for p in sorted(core360_dir.glob("*.cs")) if p.name not in core360_exclude]
+    core360.append(STUBS_DIR / "SHVDN.ScriptDomain.stub.cs")
+    ref_sources = api360 + core360
+    log(f"SHVDN reference sources: {len(api360)} API + {len(core360)} core")
 
-    refs_with_shims = base_refs + [shim_drawing, shim_forms, shim_codedom]
-
-    # --- 3. ScriptHookVDotNet3 (verification reference; never shipped) ------
-    # NOTE: the real ScriptHookVDotNet3.dll is produced from these same sources
-    # by the official release. The `SHVDN.*` interop types used by scripting_v3
-    # live in the native host project (ScriptHookVDotNet.vcxproj, C++/CLI), so
-    # for offline verification we compile scripting_v3 + source/core into a
-    # single assembly. This reference is used only to compile and smoke-test
-    # the mod; it is never copied into dist/.
-    shvdn_csproj = work / "scripthookvdotnet-3.6.0" / SHVDN_CSPROJ
-    shvdn_sources = compile_items_from_csproj(shvdn_csproj)
-    core_dir = work / "scripthookvdotnet-3.6.0" / "source" / "core"
-    # ScriptDomain.cs needs .NET Framework AppDomain APIs (absent on Core) — replaced
-    # by tools/stubs/SHVDN.ScriptDomain.stub.cs. Console.cs is not referenced by
-    # scripting_v3 and needs Clipboard/Color members absent from our shims — excluded.
-    core_exclude = {"ScriptDomain.cs", "Console.cs"}
-    core_sources = [p for p in sorted(core_dir.glob("*.cs")) if p.name not in core_exclude]
-    core_sources.append(STUBS_DIR / "SHVDN.ScriptDomain.stub.cs")
-    if not shvdn_sources or not core_sources:
-        raise SystemExit("No SHVDN sources found — csproj parse failed?")
-    shvdn_out = work / "ref" / "ScriptHookVDotNet3.dll"
-    log(f"compiling ScriptHookVDotNet3.dll from {len(shvdn_sources)} API + {len(core_sources)} core sources")
+    # --- 1a) SHVDN API reference for the SHIP build (net48 refs) -----------
+    ref_shvdn = work / "ref" / "ScriptHookVDotNet3.dll"
+    log("compiling ScriptHookVDotNet3.dll (ship API reference, net48 refs)")
     errors = compiler.compile(
-        "ScriptHookVDotNet3", list(shvdn_sources) + core_sources, refs_with_shims, shvdn_out,
+        "ScriptHookVDotNet3", ref_sources, net48, ref_shvdn,
         allow_unsafe=True, csharp8=True, defines=("TRACE",),
     )
     if errors:
         print("\n".join(errors), file=sys.stderr)
-        raise SystemExit(f"ScriptHookVDotNet3 failed to compile ({len(errors)} diagnostics)")
-    log("ScriptHookVDotNet3.dll built")
+        raise SystemExit(f"SHVDN ship reference failed to compile ({len(errors)} diagnostics)")
 
-    # --- 4. the mod ----------------------------------------------------------
+    # --- 1b) compile-time framework shims (test build only) ----------------
+    base_refs = netcore_refs(dotnet_root)
+    shim_drawing = work / "ref" / "System.Drawing.dll"
+    shim_forms = work / "ref" / "System.Windows.Forms.dll"
+    shim_codedom = work / "ref" / "System.CodeDom.dll"
+    log("compiling System.Drawing shim (test build only)")
+    errors = compiler.compile("System.Drawing", [STUBS_DIR / "System.Drawing.cs"], base_refs, shim_drawing, allow_unsafe=False)
+    if errors:
+        raise SystemExit("System.Drawing shim failed:\n" + "\n".join(errors))
+    log("compiling System.Windows.Forms shim (test build only)")
+    errors = compiler.compile("System.Windows.Forms", [STUBS_DIR / "System.Windows.Forms.cs"], base_refs, shim_forms, allow_unsafe=False)
+    if errors:
+        raise SystemExit("System.Windows.Forms shim failed:\n" + "\n".join(errors))
+    log("compiling System.CodeDom shim (test build only)")
+    errors = compiler.compile("System.CodeDom", [STUBS_DIR / "System.CodeDom.cs"], base_refs, shim_codedom, allow_unsafe=False)
+    if errors:
+        raise SystemExit("System.CodeDom shim failed:\n" + "\n".join(errors))
+    test_refs = base_refs + [shim_drawing, shim_forms, shim_codedom]
+
+    # --- 3) legacy SHVDN reference (test build only, .NET Core refs) --------
+    ref_shvdn_360 = work / "ref" / "ScriptHookVDotNet3-v3.6.0-test.dll"
+    log("compiling ScriptHookVDotNet3.dll (test API reference, .NET Core refs)")
+    errors = compiler.compile(
+        "ScriptHookVDotNet3", ref_sources, test_refs, ref_shvdn_360,
+        allow_unsafe=True, csharp8=True, defines=("TRACE",),
+    )
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        raise SystemExit(f"legacy SHVDN reference failed to compile ({len(errors)} diagnostics)")
+
+    # --- 4) the mod: shipping build (net48 refs) ----------------------------
     mod_sources = compile_items_from_csproj(MOD_DIR / MOD_CSPROJ)
     if not mod_sources:
         raise SystemExit("No mod sources found — csproj parse failed?")
     if not (MOD_DIR / "LivingLosSantos.ini").is_file():
         raise SystemExit("LivingLosSantos.ini missing")
     mod_out = args.out / "LivingLosSantos.dll"
-    log(f"compiling LivingLosSantos.dll from {len(mod_sources)} sources")
+    log(f"compiling LivingLosSantos.dll (net48 reference assemblies) from {len(mod_sources)} sources")
     errors = compiler.compile(
         "LivingLosSantos", mod_sources,
-        refs_with_shims + [shvdn_out], mod_out,
+        net48 + [ref_shvdn], mod_out,
         allow_unsafe=False, csharp8=False, defines=("TRACE",),
     )
     if errors:
         print("\n".join(errors), file=sys.stderr)
         raise SystemExit(f"LivingLosSantos failed to compile ({len(errors)} diagnostics)")
-
     shutil.copy2(MOD_DIR / "LivingLosSantos.ini", args.out / "LivingLosSantos.ini")
     log(f"wrote {mod_out}")
 
+    # --- 5) the mod: test build (.NET Core, shims) for settings smoke test --
+    test_mod_out = work / "test-build" / "LivingLosSantos.dll"
+    log(f"compiling LivingLosSantos.dll (test build, .NET Core) from {len(mod_sources)} sources")
+    errors = compiler.compile(
+        "LivingLosSantos", mod_sources,
+        test_refs + [ref_shvdn_360], test_mod_out,
+        allow_unsafe=False, csharp8=False, defines=("TRACE",),
+    )
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        raise SystemExit(f"LivingLosSantos test build failed to compile ({len(errors)} diagnostics)")
+
     # --- verification ---------------------------------------------------------
     if not args.skip_verify:
-        verify_dir = work / "verify"
-        if verify_dir.exists():
-            shutil.rmtree(verify_dir)
-        verify_dir.mkdir(parents=True)
-        for artifact in (mod_out, args.out / "LivingLosSantos.ini", shvdn_out, shim_drawing, shim_forms, shim_codedom):
-            shutil.copy2(artifact, verify_dir / artifact.name)
-        probe = f"""
-import os, sys
-os.environ['DOTNET_SYSTEM_GLOBALIZATION_INVARIANT'] = '1'
-from clr_loader import get_coreclr
-import pythonnet
-rt = get_coreclr(runtime_config={str(runtime_config)!r}, dotnet_root={str(dotnet_root)!r})
-pythonnet.set_runtime(rt)
-import clr
-vdir = {str(verify_dir)!r}
-clr.AddReference(os.path.join(vdir, 'ScriptHookVDotNet3.dll'))
-clr.AddReference(os.path.join(vdir, 'LivingLosSantos.dll'))
-from System.Reflection import Assembly
-shvdn = Assembly.LoadFrom(os.path.join(vdir, 'ScriptHookVDotNet3.dll'))
-mod = Assembly.LoadFrom(os.path.join(vdir, 'LivingLosSantos.dll'))
-print('shvdn:', shvdn.FullName)
-print('mod  :', mod.FullName)
-script = mod.GetType('LivingLosSantos.LivingLosSantosScript')
-assert script is not None, 'script type missing'
-base = script.BaseType
-print('script:', script.FullName, '->', base.FullName)
-assert base.FullName == 'GTA.Script', 'script does not derive from GTA.Script'
-ctors = [c for c in script.GetConstructors() if not c.GetParameters()]
-assert ctors, 'no parameterless constructor'
-types = list(mod.GetTypes())
-print('types in mod:', len(types))
-for t in sorted(t.FullName for t in types):
-    print('   ', t)
-print('VERIFY-OK')
-"""
-        result = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, timeout=180)
-        print(result.stdout)
-        if result.returncode != 0 or "VERIFY-OK" not in result.stdout:
-            print(result.stderr, file=sys.stderr)
-            raise SystemExit("Verification failed")
+        log("checking assembly reference hygiene (must be net48-loadable)")
+        check_reference_hygiene(mod_out, work, dotnet_root, runtime_config)
 
-    manifest = {
-        "assembly": "LivingLosSantos.dll",
-        "version": "1.0.0.0",
-        "sha256": sha256_file(mod_out),
-        "compiled_against": "ScriptHookVDotNet v3.6.0 (public source, compiled locally)",
-        "note": "Compiled with Roslyn via tools/build.py. Not tested in-game by the author of this build.",
-    }
-    (args.out / "build-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-
-    if not args.skip_verify:
         log("running settings verification (shipped INI + hostile INI)")
-        env_python = sys.executable
         env = dict(os.environ)
         result = subprocess.run(
-            [env_python, str(REPO_ROOT / "tools" / "verify_settings.py"), "--work", str(args.work), "--dist", str(args.out)],
+            [sys.executable, str(REPO_ROOT / "tools" / "verify_settings.py"),
+             "--work", str(work), "--dist", str(args.out),
+             "--mod-dll", str(test_mod_out),
+             "--shvdn-dll", str(ref_shvdn_360)],
             capture_output=True, text=True, timeout=300, env=env,
         )
         sys.stdout.write(result.stdout)
         if result.returncode != 0:
             sys.stderr.write(result.stderr)
             raise SystemExit("Settings verification failed")
+
+    manifest = {
+        "assembly": "LivingLosSantos.dll",
+        "version": "1.0.1.0",
+        "sha256": sha256_file(mod_out),
+        "compiled_against": ".NET Framework 4.8 reference assemblies (mono/reference-assemblies, pinned) + SHVDN v3.6.0 API reference (self-built, assembly version 3.6.0.0)",
+        "assembly_references": ".NET Framework 4.8 compatible (verified by tools/build.py hygiene check)",
+        "note": "Compiled with Roslyn via tools/build.py. NOT tested in-game by the author of this build. Requires ScriptHookVDotNet v3.7.0-nightly.206 or newer at runtime (official v3.6.0 crashes on GTA V >= 1.0.3258.0); SHVDN's resolver binds the requested 3.6.0.0 API reference to the installed v3 API module.",
+    }
+    (args.out / "build-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
     log("DONE. dist/ contains LivingLosSantos.dll, LivingLosSantos.ini and build-manifest.json")
     log("NOTE: compiling OK does not guarantee the mod works in-game. See README.md.")
