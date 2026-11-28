@@ -1,0 +1,7 @@
+{
+  "assembly": "LivingLosSantos.dll",
+  "version": "1.0.0.0",
+  "sha256": "7d7820625e11a1d206506333f0d346f96efdddcd68e9bc53034338d85bb15fa9",
+  "compiled_against": "ScriptHookVDotNet v3.6.0 (public source, compiled locally)",
+  "note": "Compiled with Roslyn via tools/build.py. Not tested in-game by the author of this build."
+}

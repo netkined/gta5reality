@@ -40,7 +40,9 @@
 ## Установка
 
 1. Установите ScriptHookV и ScriptHookVDotNet v3 (см. выше).
-2. Скачайте `LivingLosSantos.dll` + `LivingLosSantos.ini` из [Releases](https://github.com/netkined/gta5reality/releases) (или соберите сами — см. ниже).
+2. Скачайте `LivingLosSantos.dll` + `LivingLosSantos.ini`:
+   - из папки [`release/v1.0.0/`](https://github.com/netkined/gta5reality/tree/v1.0.0/release/v1.0.0) в этом репозитории (тег `v1.0.0`), либо из исходного архива этого тега;
+   - либо соберите сами — см. раздел «Сборка из исходников» ниже.
 3. Скопируйте оба файла в `<GTA V>\scripts\` (создайте папку `scripts`, если её нет).
 4. Запустите игру. При первом появлении ошибок проверьте `<GTA V>\scripts\LivingLosSantos.log`.
 
